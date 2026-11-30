@@ -39,7 +39,7 @@ const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 function notify(msg){$('status').textContent=msg}
 function load(){try{const v=JSON.parse(localStorage.getItem(KEY)||'[]');notes=Array.isArray(v)?v.filter(n=>n&&typeof n.id==='string'):[]}catch{notes=[];notify('저장된 일기를 읽지 못했어요.')}}
 function persist(){try{localStorage.setItem(KEY,JSON.stringify(notes));return true}catch{notify('저장 공간이 부족하거나 사용할 수 없어요. 백업해 주세요.');return false}}
-function draw(){const q=$('search').value.trim().toLocaleLowerCase();const list=notes.filter(n=>(n.title+' '+n.content+' '+n.date).toLocaleLowerCase().includes(q)).sort((a,b)=>b.date.localeCompare(a.date)||b.updated-b.updated);
+function draw(){const q=$('search').value.trim().toLocaleLowerCase();const list=notes.filter(n=>(n.title+' '+n.content+' '+n.date).toLocaleLowerCase().includes(q)).sort((a,b)=>(typeof b.date==='string'?b.date:'').localeCompare(typeof a.date==='string'?a.date:'')||b.updated-a.updated);
 $('entries').innerHTML=list.length?list.map(n=>'<button class="entry '+(current===n.id?'active':'')+'" data-id="'+escape(n.id)+'"><span>'+escape(n.date)+' · '+escape(n.mood)+'</span><b>'+escape(n.title||'제목 없는 일기')+'</b></button>').join(''):'<p class="empty">아직 일기가 없어요. 오늘부터 기록해 볼까요?</p>'}
 function discardOK(){return !dirty||confirm('저장하지 않은 변경사항이 있어요. 이동할까요?')}
 function reset(){if(!discardOK())return;current=null;$('date').value=today();$('mood').selectedIndex=0;$('title').value='';$('content').value='';dirty=false;notify('새 일기를 작성해 보세요.');draw()}
@@ -47,7 +47,7 @@ function openNote(id){if(!discardOK())return;let n=notes.find(n=>n.id===id);if(!
 function save(){let date=$('date').value,title=$('title').value.trim(),content=$('content').value.trim(),mood=$('mood').value;if(!date||(!title&&!content)){notify('날짜와 제목 또는 내용을 입력해 주세요.');return}const old=notes.find(n=>n.id===current),now=Date.now(),n={id:old?.id||crypto.randomUUID(),date,title,content,mood,updated:now};let original=notes.slice();notes=notes.filter(x=>x.id!==n.id).concat(n);if(!persist()){notes=original;return}current=n.id;dirty=false;notify('✓ 이 기기에 저장했어요.');draw()}
 $('entries').addEventListener('click',e=>{let b=e.target.closest('button[data-id]');if(b)openNote(b.dataset.id)});
 $('new').onclick=reset;$('save').onclick=save;
-$('remove').onclick=()=>{if(!current){notify('삭제할 기록을 선택해 주세요.');return}if(!confirm('이 일기를 정말 삭제할까요?'))return;let original=notes.slice();notes=notes.filter(n=>n.id!==current);if(!persist()){notes=original;return}current=null;dirty=false;$('title').value='';$('content').value='';$('date').value=today();notify('일기를 삭제했어요.');draw()};
+$('remove').onclick=()=>{if(!current){notify('삭제할 기록을 선택해 주세요.');return}if(!confirm('이 일기를 정말 삭제할까요?'))return;let original=notes.slice();notes=notes.filter(n=>n.id!==current);if(!persist()){notes=original;return}current=null;dirty=false;$('title').value='';$('content').value='';$('date').value=today();$('mood').selectedIndex=0;notify('일기를 삭제했어요.');draw()};
 $('search').addEventListener('input',draw);['date','title','content','mood'].forEach(id=>$(id).addEventListener('input',()=>{dirty=true;notify('작성 중 · 저장 버튼을 눌러 주세요.')}));
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify({app:'Formwheel_Note',version:1,notes},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='formwheel-note-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('백업 파일을 다운로드했어요.')};
 $('import').onclick=()=>$('importFile').click();
