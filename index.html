@@ -33,27 +33,110 @@ textarea{min-height:300px;resize:vertical;line-height:1.7}#status{font-size:12px
 <script>
 (()=>{'use strict';
 const KEY='formwheel-note-v1';const $=id=>document.getElementById(id);
-let notes=[],current=null,dirty=false,deleted=null,readFailed=false;
+let notes=[],current=null,dirty=false,deleted=null,readFailed=false,storedNotes;
+let importRequest=0;
 function countText(){$("length").textContent=$("content").value.length.toLocaleString()+"자"}
 const today=()=>{let d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function notify(msg){$('status').textContent=msg}
-function load(){try{const v=JSON.parse(localStorage.getItem(KEY)||'[]');if(!Array.isArray(v)||v.some(n=>!n||typeof n.id!=='string'))throw Error('Invalid data');notes=v}catch{notes=[];readFailed=true;notify('저장된 일기를 읽지 못했어요. 원본 보호를 위해 저장을 중단합니다.')}}
-function persist(){if(readFailed){notify('기존 데이터 읽기 오류로 저장할 수 없어요.');return false}try{localStorage.setItem(KEY,JSON.stringify(notes));return true}catch{notify('저장 공간이 부족하거나 사용할 수 없어요. 백업해 주세요.');return false}}
+function load(){
+  try{
+    storedNotes=localStorage.getItem(KEY);
+    const value=JSON.parse(storedNotes||'[]');
+    if(!Array.isArray(value)||value.some(note=>!note||typeof note.id!=='string'))throw Error('Invalid data');
+    notes=value;
+  }catch{
+    readFailed=true;
+    notify('저장된 일기를 읽지 못했어요. 원본 보호를 위해 저장을 중단합니다.');
+  }
+}
+function persist(){
+  if(readFailed){notify('기존 데이터 읽기 오류로 저장할 수 없어요.');return false}
+  try{
+    if(localStorage.getItem(KEY)!==storedNotes){
+      notify('다른 탭에서 일기가 변경됐어요. 작성 중인 내용을 복사한 뒤 이 페이지를 새로고침해 주세요.');
+      return false;
+    }
+    const value=JSON.stringify(notes);
+    localStorage.setItem(KEY,value);
+    storedNotes=value;
+    return true;
+  }catch{
+    notify('저장 공간이 부족하거나 사용할 수 없어요. 백업해 주세요.');
+    return false;
+  }
+}
 function draw(){const q=$('search').value.trim().toLocaleLowerCase();const list=notes.filter(n=>(n.title+' '+n.content+' '+n.date).toLocaleLowerCase().includes(q)).sort((a,b)=>(typeof b.date==='string'?b.date:'').localeCompare(typeof a.date==='string'?a.date:'')||b.updated-a.updated);
-countText();$('count').textContent=list.length+' / '+notes.length+'개 기록';$('entries').innerHTML=list.length?list.map(n=>'<button class="entry '+(current===n.id?'active':'')+'" data-id="'+escape(n.id)+'"><span>'+escape(n.date)+' · '+escape(n.mood)+'</span><b>'+escape(n.title||'제목 없는 일기')+'</b></button>').join(''):'<p class="empty">아직 일기가 없어요. 오늘부터 기록해 볼까요?</p>'}
+countText();$('count').textContent=list.length+' / '+notes.length+'개 기록';$('entries').innerHTML=list.length?list.map(n=>'<button class="entry '+(current===n.id?'active':'')+'" data-id="'+escape(n.id)+'"><span>'+escape(n.date)+' · '+escape(n.mood)+'</span><b>'+escape(n.title||'제목 없는 일기')+'</b></button>').join(''):q&&notes.length?'<p class="empty">검색 조건에 맞는 일기가 없어요.</p>':'<p class="empty">아직 일기가 없어요. 오늘부터 기록해 볼까요?</p>'}
 function discardOK(){return !dirty||confirm('저장하지 않은 변경사항이 있어요. 이동할까요?')}
 function reset(){if(!discardOK())return;current=null;$('date').value=today();$('mood').selectedIndex=0;$('title').value='';$('content').value='';dirty=false;notify('새 일기를 작성해 보세요.');draw()}
-function openNote(id){if(!discardOK())return;let n=notes.find(n=>n.id===id);if(!n)return;current=id;$('date').value=n.date;$('title').value=n.title;$('content').value=n.content;$('mood').value=n.mood;dirty=false;notify('기록을 불러왔어요.');draw()}
+function openNote(id){const n=notes.find(n=>n.id===id);if(!n||id===current||!discardOK())return;current=id;$('date').value=n.date;$('title').value=n.title;$('content').value=n.content;$('mood').value=n.mood;dirty=false;notify('기록을 불러왔어요.');draw()}
 function save(){let date=$('date').value,title=$('title').value.trim(),content=$('content').value.trim(),mood=$('mood').value;if(!date||(!title&&!content)){notify('날짜와 제목 또는 내용을 입력해 주세요.');return}const old=notes.find(n=>n.id===current),now=Date.now(),n={id:old?.id||(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)),date,title,content,mood,updated:now};let original=notes.slice();notes=notes.filter(x=>x.id!==n.id).concat(n);if(!persist()){notes=original;return}current=n.id;dirty=false;notify('✓ 이 기기에 저장했어요.');draw()}
 $('entries').addEventListener('click',e=>{let b=e.target.closest('button[data-id]');if(b)openNote(b.dataset.id)});
 $('new').onclick=reset;$('save').onclick=save;
-$('remove').onclick=()=>{if(!current){notify('삭제할 기록을 선택해 주세요.');return}if(!confirm('이 일기를 정말 삭제할까요?'))return;let original=notes.slice(),target=notes.find(n=>n.id===current);notes=notes.filter(n=>n.id!==current);if(!persist()){notes=original;return}deleted=target;$('undo').disabled=!deleted;current=null;dirty=false;$('title').value='';$('content').value='';$('date').value=today();$('mood').selectedIndex=0;notify('일기를 삭제했어요.');draw()};
+$('remove').onclick=()=>{if(!current){notify('삭제할 기록을 선택해 주세요.');return}const message=dirty?'이 일기와 저장하지 않은 변경사항을 삭제할까요?':'이 일기를 정말 삭제할까요?';if(!confirm(message))return;let original=notes.slice(),target=notes.find(n=>n.id===current);notes=notes.filter(n=>n.id!==current);if(!persist()){notes=original;return}deleted=target;$('undo').disabled=!deleted;current=null;dirty=false;$('title').value='';$('content').value='';$('date').value=today();$('mood').selectedIndex=0;notify('일기를 삭제했어요.');draw()};
 $('undo').onclick=()=>{if(!deleted)return;if(notes.some(n=>n.id===deleted.id)){notify('같은 ID의 기록이 이미 있어요.');return}const old=notes;notes=notes.concat(deleted);if(!persist()){notes=old;return}deleted=null;$('undo').disabled=true;notify('삭제한 일기를 복구했어요.');draw()};
 $('search').addEventListener('input',draw);['date','title','content','mood'].forEach(id=>$(id).addEventListener('input',()=>{dirty=true;countText();notify('작성 중 · 저장 버튼을 눌러 주세요.')}));
-$('export').onclick=()=>{const blob=new Blob([JSON.stringify({app:'Formwheel_Note',version:1,notes},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='formwheel-note-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('백업 파일을 다운로드했어요.')};
+$('export').onclick=()=>{if(readFailed){notify('저장된 일기를 읽지 못해 백업할 수 없어요.');return}const blob=new Blob([JSON.stringify({app:'Formwheel_Note',version:1,notes},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='formwheel-note-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('백업 파일을 다운로드했어요.')};
 $('import').onclick=()=>$('importFile').click();
-$('importFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;try{if(file.size>5e6)throw Error('백업 파일이 너무 커요.');const data=JSON.parse(await file.text());if(data?.app!=='Formwheel_Note'||data.version!==1||!Array.isArray(data.notes)||data.notes.length>10000)throw Error('올바른 Formwheel Note 백업이 아니에요.');const imported=data.notes.filter(n=>n&&typeof n.id==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(n.date)&&typeof n.title==='string'&&typeof n.content==='string'&&typeof n.mood==='string').map(n=>({id:n.id.slice(0,100),date:n.date,title:n.title.slice(0,120),content:n.content.slice(0,100000),mood:n.mood.slice(0,30),updated:Number(n.updated)||0}));const skipped=data.notes.length-imported.length;const skippedInfo=skipped?' (형식 오류로 '+skipped+'개 제외)':'';if(!discardOK())return;if(!confirm(imported.length+'개 기록을 가져올까요?'+skippedInfo+' 같은 ID는 더 최근 수정된 기록을 유지합니다.'))return;const old=notes.slice(),map=new Map(notes.map(n=>[n.id,n]));imported.forEach(n=>{const existing=map.get(n.id);if(!existing||n.updated>=(Number(existing.updated)||0))map.set(n.id,n)});notes=[...map.values()];if(!persist()){notes=old;return}current=null;dirty=false;$('date').value=today();$('mood').selectedIndex=0;$('title').value='';$('content').value='';draw();notify(imported.length+'개 일기를 가져왔어요.'+skippedInfo)}catch(err){notify(err.message||'백업을 읽지 못했어요.')}finally{e.target.value=''}};
+function validBackupDate(value){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value)||value.startsWith('0000'))return false;
+  const date=new Date(value+'T00:00:00Z');
+  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value;
+}
+function backupNote(note){
+  if(!note||typeof note.id!=='string'||!note.id.trim()||note.id.length>100||!validBackupDate(note.date)||
+     typeof note.title!=='string'||typeof note.content!=='string'||typeof note.mood!=='string')return null;
+  const updated=Number(note.updated);
+  return {
+    id:note.id,date:note.date,title:note.title.slice(0,120),content:note.content.slice(0,100000),
+    mood:note.mood.slice(0,30),updated:Number.isFinite(updated)?updated:0
+  };
+}
+$('importFile').onchange=async e=>{
+  const request=++importRequest;
+  const file=e.target.files?.[0];
+  e.target.value='';
+  if(!file)return;
+  try{
+    if(file.size>5e6)throw Error('백업 파일이 너무 커요.');
+    const source=await file.text();
+    if(request!==importRequest)return;
+    const data=JSON.parse(source);
+    if(data?.app!=='Formwheel_Note'||data.version!==1||!Array.isArray(data.notes)||data.notes.length>10000){
+      throw Error('올바른 Formwheel Note 백업이 아니에요.');
+    }
+    const imported=data.notes.map(backupNote).filter(Boolean);
+    const skipped=data.notes.length-imported.length;
+    const skippedInfo=skipped?' (형식 오류로 '+skipped+'개 제외)':'';
+    if(!imported.length){notify('가져올 수 있는 일기가 없어요.'+skippedInfo);return}
+    const merged=new Map(notes.map(note=>[note.id,note]));
+    const changed=new Set();
+    for(const note of imported){
+      const existing=merged.get(note.id);
+      if(!existing||note.updated>(Number(existing.updated)||0)){
+        merged.set(note.id,note);
+        changed.add(note.id);
+      }
+    }
+    if(!changed.size){notify('가져올 새 기록이나 더 최근 기록이 없어요.'+skippedInfo);return}
+    if(!discardOK())return;
+    if(!confirm(changed.size+'개 기록을 가져올까요?'+skippedInfo+' 같은 ID는 더 최근 수정된 기록을 유지합니다.'))return;
+    const old=notes;
+    notes=[...merged.values()];
+    if(!persist()){notes=old;return}
+    current=null;
+    dirty=false;
+    $('date').value=today();
+    $('mood').selectedIndex=0;
+    $('title').value='';
+    $('content').value='';
+    draw();
+    notify(changed.size+'개 일기를 가져왔어요.'+skippedInfo);
+  }catch(err){
+    if(request===importRequest)notify(err.message||'백업을 읽지 못했어요.');
+  }
+};
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.isComposing){e.preventDefault();save()}});
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 load();$('date').value=today();draw();
