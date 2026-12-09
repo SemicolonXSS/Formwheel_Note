@@ -45,13 +45,13 @@ textarea{min-height:300px;resize:vertical;line-height:1.7}#status{font-size:12px
 <script>
 (()=>{'use strict';
 const KEY='formwheel-note-v1';const $=id=>document.getElementById(id);
-let notes=[],current=null,dirty=false,deleted=null,readFailed=false;
+let notes=[],current=null,dirty=false,deleted=null,readFailed=false,loadedRaw=null;
 function countText(){$("length").textContent=$("content").value.length.toLocaleString()+"자"}
 const today=()=>{let d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function notify(msg){$('status').textContent=msg}
-function load(){try{const v=JSON.parse(localStorage.getItem(KEY)||'[]');if(!Array.isArray(v)||v.some(n=>!n||typeof n.id!=='string'))throw Error('Invalid data');notes=v}catch{notes=[];readFailed=true;notify('저장된 일기를 읽지 못했어요. 원본 보호를 위해 저장을 중단합니다.')}}
-function persist(){if(readFailed){notify('기존 데이터 읽기 오류로 저장할 수 없어요.');return false}try{localStorage.setItem(KEY,JSON.stringify(notes));return true}catch{notify('저장 공간이 부족하거나 사용할 수 없어요. 백업해 주세요.');return false}}
+function load(){try{loadedRaw=localStorage.getItem(KEY);const v=JSON.parse(loadedRaw||'[]');if(!Array.isArray(v)||v.some(n=>!n||typeof n.id!=='string'))throw Error('Invalid data');notes=v}catch{notes=[];readFailed=true;notify('저장된 일기를 읽지 못했어요. 원본 보호를 위해 저장을 중단합니다.')}}
+function persist(){if(readFailed){notify('기존 데이터 읽기 오류로 저장할 수 없어요.');return false}try{if(localStorage.getItem(KEY)!==loadedRaw){notify('다른 탭에서 기록이 변경되었어요. 작성 중인 내용을 별도로 복사한 뒤 새로고침해 주세요.');return false}const nextRaw=JSON.stringify(notes);localStorage.setItem(KEY,nextRaw);loadedRaw=nextRaw;return true}catch{notify('저장 공간이 부족하거나 사용할 수 없어요. 백업해 주세요.');return false}}
 function draw(){const q=$('search').value.trim().toLocaleLowerCase();const list=notes.filter(n=>(n.title+' '+n.content+' '+n.date).toLocaleLowerCase().includes(q)).sort((a,b)=>(typeof b.date==='string'?b.date:'').localeCompare(typeof a.date==='string'?a.date:'')||b.updated-a.updated);
 countText();$('count').textContent=list.length+' / '+notes.length+'개 기록';$('entries').innerHTML=list.length?list.map(n=>'<button class="entry '+(current===n.id?'active':'')+'" data-id="'+escape(n.id)+'"><span>'+escape(n.date)+' · '+escape(n.mood)+'</span><b>'+escape(n.title||'제목 없는 일기')+'</b></button>').join(''):'<p class="empty">아직 일기가 없어요. 오늘부터 기록해 볼까요?</p>'}
 function discardOK(){return !dirty||confirm('저장하지 않은 변경사항이 있어요. 이동할까요?')}
