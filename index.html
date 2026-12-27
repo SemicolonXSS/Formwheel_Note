@@ -16,6 +16,10 @@ button.secondary{background:#f1eefb;color:#55499f}button.danger{background:#fff1
 label{font-size:13px;font-weight:750;display:block;margin-bottom:8px;color:#51556b}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px}.field{margin-bottom:15px}
 textarea{min-height:300px;resize:vertical;line-height:1.7}#status{font-size:12px;color:#666f7a;margin-top:10px;min-height:18px}
 .actions{display:flex;gap:8px;flex-wrap:wrap} .hint{color:#747e88;font-size:12px;line-height:1.65;margin-top:18px}
+.patchback{margin-top:18px;border:1px solid #dedee4;border-radius:13px;padding:12px;min-width:0}
+.patchback summary{cursor:pointer;font-weight:750;color:#55499f}.patchback select{margin:8px 0}.patchback-list{display:grid;gap:9px;max-height:420px;overflow:auto}
+.patchback-row{border:1px solid #e8e6e2;border-radius:10px;padding:10px;min-width:0}.patchback-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.patchback-cols pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;padding:8px;margin:4px 0;border-radius:6px}.patchback-old{background:#fff0ef;color:#762e2a}.patchback-new{background:#edf8ef;color:#245630}.patchback-row button{margin-top:8px}.patchback-row small{display:block;color:#51556b}
+@media(max-width:520px){.patchback-cols{grid-template-columns:1fr}.patchback-row button{width:100%}}
 .empty{font-size:13px;color:#7a7e8b;text-align:center;padding:24px 8px}
 @media(max-width:720px){.layout{grid-template-columns:1fr}.entries{max-height:210px}h1{font-size:27px}header{padding:16px 18px}.fields{grid-template-columns:1fr}}
 </style><style id="secol-accessibility-css">#secol-skip-link{position:fixed;left:12px;top:-100px;z-index:100000;padding:12px 18px;background:#fff;color:#172033;border:2px solid #172033;border-radius:10px;font:700 15px system-ui;text-decoration:none}#secol-skip-link:focus{top:12px}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #e87920;outline-offset:3px}@media(prefers-reduced-motion:reduce){html:focus-within{scroll-behavior:auto}*,*::before,*::after{scroll-behavior:auto!important}}</style><script type="module" src="https://semicolonxss.github.io/Formwheel/shared/direct-visitor.js?v=20261028"></script>
@@ -46,6 +50,7 @@ textarea{min-height:300px;resize:vertical;line-height:1.7}#status{font-size:12px
 <div class="field"><label for="title">일기 제목</label><input id="title" maxlength="120" placeholder="오늘은 어떤 하루였나요?"></div>
 <div class="field"><label for="content">오늘의 이야기</label><textarea maxlength="100000" id="content" placeholder="오늘 있었던 일, 고마웠던 순간, 내일의 다짐을 자유롭게 적어보세요."></textarea><p id="length" class="hint">0자</p></div>
 <div class="actions"><button id="save">💾 일기 저장</button><button id="remove" class="danger">삭제</button><button id="undo" class="secondary" disabled>삭제 취소</button><button id="import" class="secondary">백업 가져오기</button><input id="importFile" type="file" accept="application/json" hidden></div><p id="status" role="status" aria-live="polite"></p>
+<details id="patchback" class="patchback"><summary>↶ NOTE · PATCHBACK (수정 기록)</summary><p class="hint">이 기기에 저장한 최근 10개의 이전 본문을 비교해요. 원하는 변경 문단만 되돌리고 저장하세요. 기록은 일기 백업에도 포함돼요.</p><label for="revision">이전 저장본</label><select id="revision" disabled><option>수정 기록 없음</option></select><div id="patchback-list" class="patchback-list" aria-live="polite"></div></details>
 </section></div></main>
 <script>
 (()=>{'use strict';
@@ -57,22 +62,82 @@ const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 function notify(msg){$('status').textContent=msg}
 function load(){try{loadedRaw=localStorage.getItem(KEY);const v=JSON.parse(loadedRaw||'[]');if(!Array.isArray(v)||v.some(n=>!n||typeof n.id!=='string'))throw Error('Invalid data');notes=v}catch{notes=[];readFailed=true;notify('저장된 일기를 읽지 못했어요. 원본 보호를 위해 저장을 중단합니다.')}}
 function persist(){if(readFailed){notify('기존 데이터 읽기 오류로 저장할 수 없어요.');return false}try{if(localStorage.getItem(KEY)!==loadedRaw){notify('다른 탭에서 기록이 변경되었어요. 작성 중인 내용을 별도로 복사한 뒤 새로고침해 주세요.');return false}const nextRaw=JSON.stringify(notes);localStorage.setItem(KEY,nextRaw);loadedRaw=nextRaw;return true}catch{notify('저장 공간이 부족하거나 사용할 수 없어요. 백업해 주세요.');return false}}
+const MAX_REVISIONS=10;
+function revisionList(items){
+  const seen=new Set(),out=[];
+  for(const r of Array.isArray(items)?items:[]){
+    if(!r||typeof r.content!=='string'||r.content.length>100000||!validBackupUpdated(r.updated)||seen.has(r.content))continue;
+    seen.add(r.content);out.push({content:r.content,updated:Number(r.updated)});
+    if(out.length>=MAX_REVISIONS)break;
+  }
+  return out;
+}
+function revisionsAfter(old,content){
+  return revisionList(!old?[]:old.content===content?old.revisions:[{content:old.content,updated:old.updated},...(Array.isArray(old.revisions)?old.revisions:[])]);
+}
+// Line/paragraph LCS; preserve exact current text outside the selected edit.
+// Large documents use common prefix/suffix plus a bounded change range.
+function paragraphDiff(previous,current){
+  const a=previous.split('\n'),b=current.split('\n'),changes=[];
+  const add=(i,j,k,l)=>{
+    const old=a.slice(i,j),now=b.slice(k,l);
+    if(old.length===now.length){old.forEach((t,n)=>{if(t!==now[n])changes.push({start:k+n,end:k+n+1,old:[t],now:[now[n]]})})}
+    else if(old.length||now.length)changes.push({start:k,end:l,old,now});
+  };
+  let i=0,j=0,ae=a.length,be=b.length;
+  while(i<ae&&j<be&&a[i]===b[j]){i++;j++}
+  while(ae>i&&be>j&&a[ae-1]===b[be-1]){ae--;be--}
+  const m=ae-i,n=be-j;
+  if(!m||!n||m*n>250000){add(i,ae,j,be);return changes}
+  const dp=Array.from({length:m+1},()=>new Uint32Array(n+1));
+  for(let x=m-1;x>=0;x--)for(let y=n-1;y>=0;y--)dp[x][y]=a[i+x]===b[j+y]?1+dp[x+1][y+1]:Math.max(dp[x+1][y],dp[x][y+1]);
+  let x=0,y=0,px=0,py=0;
+  while(x<m&&y<n){
+    if(a[i+x]===b[j+y]){add(i+px,i+x,j+py,j+y);x++;y++;px=x;py=y}
+    else if(dp[x+1][y]>=dp[x][y+1])x++;
+    else y++;
+  }
+  add(i+px,ae,j+py,be);return changes;
+}
+let revisionNote=null,shownRevision=-1,shownContent='',shownChanges=[];
+function renderPatchback(){
+  const note=notes.find(n=>n.id===current),history=revisionList(note?.revisions),select=$('revision'),list=$('patchback-list');
+  if(revisionNote!==current){revisionNote=current;shownRevision=0}
+  const index=shownRevision>=0&&shownRevision<history.length?shownRevision:0;
+  select.disabled=!history.length;
+  select.innerHTML=history.length?history.map((r,i)=>'<option value="'+i+'">'+escape(new Date(r.updated).toLocaleString('ko-KR'))+' · 이전 '+(i+1)+'번</option>').join(''):'<option value="">수정 기록 없음</option>';
+  select.value=history.length?String(index):'';
+  shownRevision=index;shownContent=$('content').value;shownChanges=history.length?paragraphDiff(history[index].content,shownContent):[];
+  if(!history.length){list.innerHTML='<p class="empty">저장한 일기 본문을 수정하고 다시 저장하면 이전 내용이 여기에 나타나요.</p>';return}
+  if(!shownChanges.length){list.innerHTML='<p class="empty">현재 본문과 이전 저장본이 같아요.</p>';return}
+  list.innerHTML=shownChanges.map((c,i)=>'<article class="patchback-row"><b>변경 '+(i+1)+'</b><div class="patchback-cols"><div><small>이전 문단</small><pre class="patchback-old">'+escape(c.old.join('\n')||'(없음)')+'</pre></div><div><small>현재 문단</small><pre class="patchback-new">'+escape(c.now.join('\n')||'(없음)')+'</pre></div></div><button type="button" class="secondary" data-patch="'+i+'">'+(c.old.length?'이 부분만 이전으로 되돌리기':'추가된 이 부분만 지우기')+'</button></article>').join('');
+}
+$('revision').addEventListener('change',()=>{shownRevision=Number($('revision').value);renderPatchback()});
+$('patchback').addEventListener('toggle',()=>{if($('patchback').open)renderPatchback()});
+$('patchback-list').addEventListener('click',e=>{
+  const button=e.target.closest('button[data-patch]');if(!button)return;
+  if($('content').value!==shownContent){renderPatchback();notify('본문이 바뀌었어요. 변경 문단을 다시 선택해 주세요.');return}
+  const change=shownChanges[Number(button.dataset.patch)];if(!current||!change)return;
+  const lines=shownContent.split('\n');lines.splice(change.start,change.end-change.start,...change.old);
+  const next=lines.join('\n');if(next.length>100000){notify('되돌릴 내용이 너무 길어요.');return}
+  $('content').value=next;dirty=true;countText();notify('선택한 부분을 되돌렸어요. 저장 버튼을 눌러 확정해 주세요.');renderPatchback();
+});
 function draw(){const q=$('search').value.trim().toLocaleLowerCase();const list=notes.filter(n=>(n.title+' '+n.content+' '+n.date).toLocaleLowerCase().includes(q)).sort((a,b)=>(typeof b.date==='string'?b.date:'').localeCompare(typeof a.date==='string'?a.date:'')||b.updated-a.updated);
-countText();$('count').textContent=list.length+' / '+notes.length+'개 기록';$('entries').innerHTML=list.length?list.map(n=>'<button class="entry '+(current===n.id?'active':'')+'" data-id="'+escape(n.id)+'"><span>'+escape(n.date)+' · '+escape(n.mood)+'</span><b>'+escape(n.title||'제목 없는 일기')+'</b></button>').join(''):'<p class="empty">아직 일기가 없어요. 오늘부터 기록해 볼까요?</p>'}
+countText();$('count').textContent=list.length+' / '+notes.length+'개 기록';$('entries').innerHTML=list.length?list.map(n=>'<button class="entry '+(current===n.id?'active':'')+'" data-id="'+escape(n.id)+'"><span>'+escape(n.date)+' · '+escape(n.mood)+'</span><b>'+escape(n.title||'제목 없는 일기')+'</b></button>').join(''):'<p class="empty">아직 일기가 없어요. 오늘부터 기록해 볼까요?</p>';renderPatchback()}
 function discardOK(){return !dirty||confirm('저장하지 않은 변경사항이 있어요. 이동할까요?')}
 function reset(){if(!discardOK())return;current=null;$('date').value=today();$('mood').selectedIndex=0;$('title').value='';$('content').value='';dirty=false;notify('새 일기를 작성해 보세요.');draw()}
 function openNote(id){if(!discardOK())return;let n=notes.find(n=>n.id===id);if(!n)return;current=id;$('date').value=n.date;$('title').value=n.title;$('content').value=n.content;$('mood').value=n.mood;dirty=false;notify('기록을 불러왔어요.');draw()}
-function save(){let date=$('date').value,title=$('title').value.trim(),content=$('content').value.trim(),mood=$('mood').value;if(!date||(!title&&!content)){notify('날짜와 제목 또는 내용을 입력해 주세요.');return}const old=notes.find(n=>n.id===current),now=Date.now(),n={id:old?.id||(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)),date,title,content,mood,updated:now};let original=notes.slice();notes=notes.filter(x=>x.id!==n.id).concat(n);if(!persist()){notes=original;return}current=n.id;dirty=false;notify('✓ 이 기기에 저장했어요.');draw()}
+function save(){let date=$('date').value,title=$('title').value.trim(),content=$('content').value.trim(),mood=$('mood').value;if(!date||(!title&&!content)){notify('날짜와 제목 또는 내용을 입력해 주세요.');return}const old=notes.find(n=>n.id===current),now=Date.now(),n={id:old?.id||(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)),date,title,content,mood,updated:now,revisions:revisionsAfter(old,content)};let original=notes.slice();notes=notes.filter(x=>x.id!==n.id).concat(n);if(!persist()){notes=original;return}current=n.id;dirty=false;notify('✓ 이 기기에 저장했어요.');draw()}
 $('entries').addEventListener('click',e=>{let b=e.target.closest('button[data-id]');if(b)openNote(b.dataset.id)});
 $('new').onclick=reset;$('save').onclick=save;
 $('remove').onclick=()=>{if(!current){notify('삭제할 기록을 선택해 주세요.');return}if(!confirm('이 일기를 정말 삭제할까요?'))return;let original=notes.slice(),target=notes.find(n=>n.id===current);notes=notes.filter(n=>n.id!==current);if(!persist()){notes=original;return}deleted=target;$('undo').disabled=!deleted;current=null;dirty=false;$('title').value='';$('content').value='';$('date').value=today();$('mood').selectedIndex=0;notify('일기를 삭제했어요.');draw()};
 $('undo').onclick=()=>{if(!deleted)return;if(notes.some(n=>n.id===deleted.id)){notify('같은 ID의 기록이 이미 있어요.');return}const old=notes;notes=notes.concat(deleted);if(!persist()){notes=old;return}deleted=null;$('undo').disabled=true;notify('삭제한 일기를 복구했어요.');draw()};
-$('search').addEventListener('input',draw);['date','title','content','mood'].forEach(id=>$(id).addEventListener('input',()=>{dirty=true;countText();notify('작성 중 · 저장 버튼을 눌러 주세요.')}));
+$('search').addEventListener('input',draw);['date','title','content','mood'].forEach(id=>$(id).addEventListener('input',()=>{dirty=true;countText();if(id==='content'&&$('patchback').open)renderPatchback();notify('작성 중 · 저장 버튼을 눌러 주세요.')}));
 $('export').onclick=()=>{const blob=new Blob([JSON.stringify({app:'Formwheel_Note',version:1,notes},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='formwheel-note-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notify('백업 파일을 다운로드했어요.')};
 function validBackupDate(value){if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;const [y,m,d]=value.split('-').map(Number);if(y<1||m<1||m>12||d<1)return false;return d<=[31,y%4===0&&(y%100!==0||y%400===0)?29:28,31,30,31,30,31,31,30,31,30,31][m-1]}
 function validBackupUpdated(value){return (typeof value==='number'||(typeof value==='string'&&value.trim()!==''))&&Number.isSafeInteger(Number(value))&&Number(value)>=0&&Number(value)<=8640000000000000}
 $('import').onclick=()=>$('importFile').click();
-$('importFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;try{if(file.size>5e6)throw Error('백업 파일이 너무 커요.');const data=JSON.parse(await file.text());if(data?.app!=='Formwheel_Note'||data.version!==1||!Array.isArray(data.notes)||data.notes.length>10000)throw Error('올바른 Formwheel Note 백업이 아니에요.');const imported=data.notes.filter(n=>n&&typeof n.id==='string'&&validBackupDate(n.date)&&validBackupUpdated(n.updated)&&typeof n.title==='string'&&typeof n.content==='string'&&typeof n.mood==='string').map(n=>({id:n.id,date:n.date,title:n.title.slice(0,120),content:n.content.slice(0,100000),mood:n.mood.slice(0,30),updated:Number(n.updated)}));const skipped=data.notes.length-imported.length;const skippedInfo=skipped?' (형식 오류로 '+skipped+'개 제외)':'';if(!discardOK())return;if(!confirm(imported.length+'개 기록을 가져올까요?'+skippedInfo+' 같은 ID는 더 최근 수정된 기록을 유지합니다.'))return;const old=notes.slice(),map=new Map(notes.map(n=>[n.id,n]));imported.forEach(n=>{const existing=map.get(n.id);if(!existing||n.updated>=(Number(existing.updated)||0))map.set(n.id,n)});notes=[...map.values()];if(!persist()){notes=old;return}current=null;dirty=false;$('date').value=today();$('mood').selectedIndex=0;$('title').value='';$('content').value='';draw();notify(imported.length+'개 일기를 가져왔어요.'+skippedInfo)}catch(err){notify(err.message||'백업을 읽지 못했어요.')}finally{e.target.value=''}};
+$('importFile').onchange=async e=>{const file=e.target.files?.[0];if(!file)return;try{if(file.size>5e6)throw Error('백업 파일이 너무 커요.');const data=JSON.parse(await file.text());if(data?.app!=='Formwheel_Note'||data.version!==1||!Array.isArray(data.notes)||data.notes.length>10000)throw Error('올바른 Formwheel Note 백업이 아니에요.');const imported=data.notes.filter(n=>n&&typeof n.id==='string'&&validBackupDate(n.date)&&validBackupUpdated(n.updated)&&typeof n.title==='string'&&typeof n.content==='string'&&typeof n.mood==='string').map(n=>({id:n.id,date:n.date,title:n.title.slice(0,120),content:n.content.slice(0,100000),mood:n.mood.slice(0,30),updated:Number(n.updated),revisions:revisionList(n.revisions)}));const skipped=data.notes.length-imported.length;const skippedInfo=skipped?' (형식 오류로 '+skipped+'개 제외)':'';if(!discardOK())return;if(!confirm(imported.length+'개 기록을 가져올까요?'+skippedInfo+' 같은 ID는 더 최근 수정된 기록을 유지합니다.'))return;const old=notes.slice(),map=new Map(notes.map(n=>[n.id,n]));imported.forEach(n=>{const existing=map.get(n.id);if(!existing){map.set(n.id,n);return}const newer=n.updated>=(Number(existing.updated)||0)?n:existing,older=newer===n?existing:n;const merged=revisionList([...revisionList(newer.revisions),...(older.content!==newer.content?[{content:older.content,updated:older.updated}]:[]),...revisionList(older.revisions)]);map.set(n.id,{...newer,revisions:merged})});notes=[...map.values()];if(!persist()){notes=old;return}current=null;dirty=false;$('date').value=today();$('mood').selectedIndex=0;$('title').value='';$('content').value='';draw();notify(imported.length+'개 일기를 가져왔어요.'+skippedInfo)}catch(err){notify(err.message||'백업을 읽지 못했어요.')}finally{e.target.value=''}};
 window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'&&!e.isComposing){e.preventDefault();save()}});
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 load();$('date').value=today();draw();
