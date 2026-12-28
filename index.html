@@ -18,6 +18,7 @@ textarea{min-height:300px;resize:vertical;line-height:1.7}#status{font-size:12px
 .actions{display:flex;gap:8px;flex-wrap:wrap} .hint{color:#747e88;font-size:12px;line-height:1.65;margin-top:18px}
 .patchback{margin-top:18px;border:1px solid #dedee4;border-radius:13px;padding:12px;min-width:0}
 .patchback summary{cursor:pointer;font-weight:750;color:#55499f}.patchback select{margin:8px 0}.patchback-list{display:grid;gap:9px;max-height:420px;overflow:auto}
+.patchback-pagination{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px}.patchback-pagination[hidden]{display:none}.patchback-pagination button{min-width:44px}
 .patchback-row{border:1px solid #e8e6e2;border-radius:10px;padding:10px;min-width:0}.patchback-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.patchback-cols pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;padding:8px;margin:4px 0;border-radius:6px}.patchback-old{background:#fff0ef;color:#762e2a}.patchback-new{background:#edf8ef;color:#245630}.patchback-row button{margin-top:8px}.patchback-row small{display:block;color:#51556b}
 @media(max-width:520px){.patchback-cols{grid-template-columns:1fr}.patchback-row button{width:100%}}
 .empty{font-size:13px;color:#7a7e8b;text-align:center;padding:24px 8px}
@@ -51,7 +52,7 @@ textarea{min-height:300px;resize:vertical;line-height:1.7}#status{font-size:12px
 <div class="field"><label for="title">일기 제목</label><input id="title" maxlength="120" placeholder="오늘은 어떤 하루였나요?"></div>
 <div class="field"><label for="content">오늘의 이야기</label><textarea maxlength="100000" id="content" placeholder="오늘 있었던 일, 고마웠던 순간, 내일의 다짐을 자유롭게 적어보세요."></textarea><p id="length" class="hint">0자</p></div>
 <div class="actions"><button id="save">💾 일기 저장</button><button id="remove" class="danger">삭제</button><button id="undo" class="secondary" disabled>삭제 취소</button><button id="import" class="secondary">백업 가져오기</button><input id="importFile" type="file" accept="application/json" hidden></div><p id="status" role="status" aria-live="polite"></p>
-<details id="patchback" class="patchback"><summary>↶ NOTE · PATCHBACK (수정 기록)</summary><p class="hint">이 기기에 저장한 최근 10개의 이전 본문을 비교해요. 원하는 변경 문단만 되돌리고 저장하세요. 기록은 일기 백업에도 포함돼요.</p><label for="revision">이전 저장본</label><select id="revision" disabled><option>수정 기록 없음</option></select><div id="patchback-list" class="patchback-list" aria-live="polite"></div></details>
+<details id="patchback" class="patchback"><summary>↶ NOTE · PATCHBACK (수정 기록)</summary><p class="hint">이 기기에 저장한 최근 10개의 이전 본문을 비교해요. 원하는 변경 문단만 되돌리고 저장하세요. 기록은 일기 백업에도 포함돼요.</p><label for="revision">이전 저장본</label><select id="revision" disabled><option>수정 기록 없음</option></select><div id="patchback-pagination" class="patchback-pagination" hidden><button type="button" class="secondary" id="patchback-prev">이전</button><span id="patchback-page-info" class="hint" role="status"></span><button type="button" class="secondary" id="patchback-next">다음</button></div><div id="patchback-list" class="patchback-list" aria-live="polite"></div></details>
 </section></div></main>
 <script>
 (()=>{'use strict';
@@ -100,27 +101,44 @@ function paragraphDiff(previous,current){
   }
   add(i+px,ae,j+py,be);return changes;
 }
-let revisionNote=null,shownRevision=-1,shownContent='',shownChanges=[];
+const PATCHBACK_PAGE_SIZE=40;
+let revisionNote=null,shownRevision=-1,shownContent='',shownChanges=[],shownPage=0;
 function renderPatchback(){
-  const note=notes.find(n=>n.id===current),history=revisionList(note?.revisions),select=$('revision'),list=$('patchback-list');
-  if(revisionNote!==current){revisionNote=current;shownRevision=0}
+  const note=notes.find(n=>n.id===current),history=revisionList(note?.revisions),select=$('revision');
+  if(revisionNote!==current){revisionNote=current;shownRevision=0;shownPage=0}
   const index=shownRevision>=0&&shownRevision<history.length?shownRevision:0;
   select.disabled=!history.length;
   select.innerHTML=history.length?history.map((r,i)=>'<option value="'+i+'">'+escape(new Date(r.updated).toLocaleString('ko-KR'))+' · 이전 '+(i+1)+'번</option>').join(''):'<option value="">수정 기록 없음</option>';
   select.value=history.length?String(index):'';
   shownRevision=index;shownContent=$('content').value;shownChanges=history.length?paragraphDiff(history[index].content,shownContent):[];
-  if(!history.length){list.innerHTML='<p class="empty">저장한 일기 본문을 수정하고 다시 저장하면 이전 내용이 여기에 나타나요.</p>';return}
-  if(!shownChanges.length){list.innerHTML='<p class="empty">현재 본문과 이전 저장본이 같아요.</p>';return}
-  list.innerHTML=shownChanges.map((c,i)=>'<article class="patchback-row"><b>변경 '+(i+1)+'</b><div class="patchback-cols"><div><small>이전 문단</small><pre class="patchback-old">'+escape(c.old.join('\n')||'(없음)')+'</pre></div><div><small>현재 문단</small><pre class="patchback-new">'+escape(c.now.join('\n')||'(없음)')+'</pre></div></div><button type="button" class="secondary" data-patch="'+i+'">'+(c.old.length?'이 부분만 이전으로 되돌리기':'추가된 이 부분만 지우기')+'</button></article>').join('');
+  renderChangePage(history.length>0);
 }
-$('revision').addEventListener('change',()=>{shownRevision=Number($('revision').value);renderPatchback()});
+function renderChangePage(hasHistory){
+  const list=$('patchback-list'),total=shownChanges.length;
+  const lastPage=Math.max(0,Math.ceil(total/PATCHBACK_PAGE_SIZE)-1);
+  shownPage=Math.max(0,Math.min(shownPage,lastPage));
+  const start=shownPage*PATCHBACK_PAGE_SIZE,end=Math.min(start+PATCHBACK_PAGE_SIZE,total);
+  $('patchback-pagination').hidden=total<=PATCHBACK_PAGE_SIZE;
+  $('patchback-prev').disabled=shownPage===0;
+  $('patchback-next').disabled=shownPage>=lastPage;
+  $('patchback-page-info').textContent=total?(start+1)+'–'+end+' / '+total+'개 변경':'';
+  if(!hasHistory){list.innerHTML='<p class="empty">저장한 일기 본문을 수정하고 다시 저장하면 이전 내용이 여기에 나타나요.</p>';return}
+  if(!total){list.innerHTML='<p class="empty">현재 본문과 이전 저장본이 같아요.</p>';return}
+  list.innerHTML=shownChanges.slice(start,end).map((c,offset)=>{const i=start+offset;return '<article class="patchback-row"><b>변경 '+(i+1)+'</b><div class="patchback-cols"><div><small>이전 문단</small><pre class="patchback-old">'+escape(c.old.join('\n')||'(없음)')+'</pre></div><div><small>현재 문단</small><pre class="patchback-new">'+escape(c.now.join('\n')||'(없음)')+'</pre></div></div><button type="button" class="secondary" data-patch="'+i+'">'+(c.old.length?'이 부분만 이전으로 되돌리기':'추가된 이 부분만 지우기')+'</button></article>'}).join('');
+}
+function movePatchbackPage(delta){
+  shownPage+=delta;renderChangePage(true);$('patchback-list').scrollTop=0;
+}
+$('patchback-prev').onclick=()=>movePatchbackPage(-1);
+$('patchback-next').onclick=()=>movePatchbackPage(1);
+$('revision').addEventListener('change',()=>{shownRevision=Number($('revision').value);shownPage=0;renderPatchback();$('patchback-list').scrollTop=0});
 $('patchback').addEventListener('toggle',()=>{if($('patchback').open)renderPatchback()});
 $('patchback-list').addEventListener('click',e=>{
   const button=e.target.closest('button[data-patch]');if(!button)return;
   if($('content').value!==shownContent){renderPatchback();notify('본문이 바뀌었어요. 변경 문단을 다시 선택해 주세요.');return}
   const change=shownChanges[Number(button.dataset.patch)];if(!current||!change)return;
-  const lines=shownContent.split('\n');lines.splice(change.start,change.end-change.start,...change.old);
-  const next=lines.join('\n');if(next.length>100000){notify('되돌릴 내용이 너무 길어요.');return}
+  const lines=shownContent.split('\n');
+  const next=lines.slice(0,change.start).concat(change.old,lines.slice(change.end)).join('\n');if(next.length>100000){notify('되돌릴 내용이 너무 길어요.');return}
   $('content').value=next;dirty=true;countText();notify('선택한 부분을 되돌렸어요. 저장 버튼을 눌러 확정해 주세요.');renderPatchback();
 });
 function draw(){const q=$('search').value.trim().toLocaleLowerCase();const list=notes.filter(n=>(n.title+' '+n.content+' '+n.date).toLocaleLowerCase().includes(q)).sort((a,b)=>(typeof b.date==='string'?b.date:'').localeCompare(typeof a.date==='string'?a.date:'')||b.updated-a.updated);
@@ -128,7 +146,7 @@ countText();$('count').textContent=list.length+' / '+notes.length+'개 기록';$
 function discardOK(){return !dirty||confirm('저장하지 않은 변경사항이 있어요. 이동할까요?')}
 function reset(){if(!discardOK())return;current=null;$('date').value=today();$('mood').selectedIndex=0;$('title').value='';$('content').value='';dirty=false;notify('새 일기를 작성해 보세요.');draw()}
 function openNote(id){if(!discardOK())return;let n=notes.find(n=>n.id===id);if(!n)return;current=id;$('date').value=n.date;$('title').value=n.title;$('content').value=n.content;$('mood').value=n.mood;dirty=false;notify('기록을 불러왔어요.');draw()}
-function save(){let date=$('date').value,title=$('title').value.trim(),content=$('content').value.trim(),mood=$('mood').value;if(!date||(!title&&!content)){notify('날짜와 제목 또는 내용을 입력해 주세요.');return}const old=notes.find(n=>n.id===current),now=Date.now(),n={id:old?.id||(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)),date,title,content,mood,updated:now,revisions:revisionsAfter(old,content)};let original=notes.slice();notes=notes.filter(x=>x.id!==n.id).concat(n);if(!persist()){notes=original;return}current=n.id;dirty=false;notify('✓ 이 기기에 저장했어요.');draw()}
+function save(){let date=$('date').value,title=$('title').value.trim(),content=$('content').value.trim(),mood=$('mood').value;if(!date||(!title&&!content)){notify('날짜와 제목 또는 내용을 입력해 주세요.');return}const old=notes.find(n=>n.id===current),now=Date.now(),n={id:old?.id||(globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)),date,title,content,mood,updated:now,revisions:revisionsAfter(old,content)};let original=notes.slice();notes=notes.filter(x=>x.id!==n.id).concat(n);if(!persist()){notes=original;return}current=n.id;dirty=false;shownRevision=0;shownPage=0;notify('✓ 이 기기에 저장했어요.');draw()}
 $('entries').addEventListener('click',e=>{let b=e.target.closest('button[data-id]');if(b)openNote(b.dataset.id)});
 $('new').onclick=reset;$('save').onclick=save;
 $('remove').onclick=()=>{if(!current){notify('삭제할 기록을 선택해 주세요.');return}if(!confirm('이 일기를 정말 삭제할까요?'))return;let original=notes.slice(),target=notes.find(n=>n.id===current);notes=notes.filter(n=>n.id!==current);if(!persist()){notes=original;return}deleted=target;$('undo').disabled=!deleted;current=null;dirty=false;$('title').value='';$('content').value='';$('date').value=today();$('mood').selectedIndex=0;notify('일기를 삭제했어요.');draw()};
