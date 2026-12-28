@@ -1,0 +1,16 @@
+/* 2026-12 · Project-specific visual refresh. No logic, records or authentication changes. */
+:root{color:#443629;background:#f8f1e6}
+body{background:radial-gradient(ellipse at 70% 0%,#eee1c9,transparent 500px),#f8f1e6}
+header{background:#fffaf0;border-color:#e8dac4}
+main>h1{font-family:Georgia,"Noto Sans KR",serif;font-size:clamp(28px,5vw,42px);letter-spacing:-.035em;color:#604326}
+main>p.sub{color:#73624e;line-height:1.6}
+.layout{grid-template-columns:minmax(245px,300px) minmax(0,1fr);gap:20px}
+.panel{background:#fffdf7;border:1px solid #e7dac3;border-radius:22px;box-shadow:0 14px 42px #6f503110;min-width:0}
+button{background:#80562f;color:#fff}button.secondary{background:#f4e9d5;color:#684627}
+.entry{background:#fbf6ec;color:#4a3829;border-color:#ebddc8}.entry.active{border-color:#ac804c;background:#f3e3c8}.entry span{color:#77634e}
+label,.patchback summary{color:#734d2a}
+input,textarea,select{background:#fffdf8;border-color:#e6d8bd;color:#473828}
+#content{line-height:1.9;min-height:330px}
+#status,.hint,.empty{color:#73634f}
+.patchback,.patchback-row{border-color:#e6d8bd}
+@media(max-width:720px){.layout{grid-template-columns:minmax(0,1fr)}.panel{padding:16px}.fields{grid-template-columns:minmax(0,1fr)}.controls button,.actions button{min-height:44px}}
