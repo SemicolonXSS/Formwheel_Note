@@ -65,3 +65,22 @@ test('PATCHBACK imports and merges revision history without overwriting a newer 
   const input=e.get('importFile');input.files=[{size:100,text:async()=>JSON.stringify({...backup,notes:[old]})}];
   await input.onchange({target:input});const note=JSON.parse(e.stored.get(dbKey))[0];assert.equal(note.content,'latest');assert.ok(note.revisions.some(r=>r.content==='prior'));assert.ok(note.revisions.some(r=>r.content==='import prior'));
 });
+test('PATCHBACK pages a large set of edits without losing restore access',()=>{
+  const e=editor(),old=Array.from({length:1200},(_,i)=>'old '+i),now=Array.from({length:1200},(_,i)=>'new '+i);
+  saveText(e,old.join('\n'));saveText(e,now.join('\n'));
+  const rendered=()=>[...e.get('patchback-list').innerHTML.matchAll(/data-patch="(\d+)"/g)].map(m=>Number(m[1]));
+  assert.equal(rendered().length,40);
+  assert.equal(rendered()[0],0);
+  assert.match(e.get('patchback-page-info').textContent,/1.*40.*1200/);
+  e.get('patchback-next').onclick();assert.equal(rendered()[0],40);
+  restore(e,40);assert.equal(e.get('content').value.split('\n')[40],'old 40');
+  assert.equal(e.get('content').value.split('\n')[41],'new 41');
+  assert.equal(JSON.parse(e.stored.get(dbKey))[0].content,now.join('\n'));
+  e.get('patchback-prev').onclick();assert.equal(rendered()[0],0);
+  for(let page=1;page<30;page++)e.get('patchback-next').onclick();
+  assert.equal(rendered().length,39);assert.equal(rendered().at(-1),1198);
+  assert.equal(e.get('patchback-next').disabled,true);
+  restore(e,1198);assert.equal(e.get('content').value.split('\n')[1199],'old 1199');
+  e.get('save').onclick();assert.equal(e.get('patchback-pagination').hidden,true);
+  assert.equal(JSON.parse(e.stored.get(dbKey))[0].content.split('\n')[1199],'old 1199');
+});
