@@ -12,3 +12,6 @@ jobs:
       - run: npm install --no-save --no-package-lock --ignore-scripts playwright@1
       - run: npx playwright install --with-deps chromium
       - run: node tests/design.browser.cjs
+      - run: node --test tests/regression.test.cjs
+      - run: node tests/patchback.browser.cjs
+      - run: node tests/patchback-large.browser.cjs
